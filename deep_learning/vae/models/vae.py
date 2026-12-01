@@ -3,7 +3,6 @@ import torch.nn.functional as F
 from torch import nn
 from torch import Tensor
 from typing import List, Any
-from abc import abstractmethod
 
 class VanillaVAE(nn.Module):
     """
@@ -39,7 +38,7 @@ class VanillaVAE(nn.Module):
         with torch.no_grad():
             dummy = torch.zeros(1, input_channels, img_size, img_size)
             dummy_out = self.encoder(dummy)
-            self.enc_final_shape = dummy_out[1:]
+            self.enc_final_shape = dummy_out.shape[1:]
             flat_dim = torch.flatten(dummy_out, start_dim=1).shape[1]
 
         self.fc_mu = nn.Linear(flat_dim, latent_dim)
@@ -54,14 +53,14 @@ class VanillaVAE(nn.Module):
         for i in range(len(rev) - 1):
             modules.append(
                 nn.Sequential(
-                    nn.ConvTranspose2d(rev[i], out_channels=rev[i+1], kernel_size=3, stride=2, padding=1),
+                    nn.ConvTranspose2d(rev[i], out_channels=rev[i+1], kernel_size=3, stride=2, padding=1, output_padding=1),
                     nn.ReLU()
                 )
             )
         self.decoder = nn.Sequential(*modules)
 
         self.decoder_output = nn.Sequential(
-            nn.ConvTranspose2d(rev[-1], input_channels, kernel_size=3, stride=2, padding=1),
+            nn.ConvTranspose2d(rev[-1], input_channels, kernel_size=3, stride=2, padding=1, output_padding=1),
             nn.Sigmoid()
         )
 
@@ -103,12 +102,12 @@ class VanillaVAE(nn.Module):
         Returns:
             A tensor of shape [N, latent_dim], representing sample codes in latent space
         """
-        eps = torch.randn(size=self.latent_dim)
-
-        # compute Cholesky decomposition L
+        # compute Cholesky decomposition L; the diagonal (factorized) case, where std plays the role of the diagonal L
         std = torch.exp(0.5 * logvar)
 
-        return eps * std + mu
+        eps = torch.randn_like(std)
+
+        return mu + std * eps
 
     def forward(self, input: Tensor) -> Tensor:
         """
@@ -125,22 +124,23 @@ class VanillaVAE(nn.Module):
 
         return [self.decode(z), input, mu, logvar]
 
-    def loss_function(self, x: Tensor, x_recon: Tensor, mu: Tensor, logvar: Tensor, **kwargs) -> Tensor:
+    def loss_function(self, x_recon: Tensor, x: Tensor, mu: Tensor, logvar: Tensor, **kwargs) -> Tensor:
         """
         Compute ELBO objective for VAE with Gaussian posterior, Bernoulli likelihood, and Gaussian prior.
-        OG VAE paper derives exact closed form ELBO, by deriving closed-form KL divergence when both posterior and prior are Gaussian.
+        OG VAE paper derives exact closed form KL term inside ELBO, by deriving closed-form KL divergence when both posterior and prior are Gaussian.
+        The reconstruction term inside ELBRO is an unbiased estimate.
         Args:
-            x: original input images [N, C, H, W]
             x_recon: reconstructed image probability x_recon
+            x: original input images [N, C, H, W]
             mu: mean of Gaussian posterior
-            logvar: variance of Gaussian posterior
+            logvar: log-variance of Gaussian posterior
         Returns:
             A dictionary containing loss, reconstruction loss, KL divergence
         """
         N = x.shape[0]
 
         # first part of ELBO loss: reconstruction loss
-        loss_recon = F.binary_cross_entropy(x_recon, x) / N
+        loss_recon = F.binary_cross_entropy(x_recon, x, reduction="mean")
 
         # second part of ELBO loss: KL divergence between Gaussian posterior and prior
         loss_kl = -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp()) / N
