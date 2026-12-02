@@ -7,11 +7,11 @@ from models import build_model
 from dataset import load_vae_dataset
 import matplotlib.pyplot as plt
 
-@hydra.main(config_path="config", config_name="vae")
+@hydra.main(config_path="configs", config_name="vae")
 def main(cfg: DictConfig):
     model_params = OmegaConf.to_container(cfg.model_params)
     name = model_params.pop("name")
-    vae = build_model("name", **model_params)
+    vae = build_model(name, **model_params)
 
     device = torch.device("cuda" if cfg.exp_params.use_gpu and torch.cuda.is_available else "cpu")
     vae = vae.to(device)
