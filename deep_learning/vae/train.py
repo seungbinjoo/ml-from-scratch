@@ -1,6 +1,7 @@
 import hydra
 from omegaconf import OmegaConf, DictConfig
 from pathlib import Path
+
 import torch
 from models import build_model
 from dataset import load_vae_dataset
@@ -12,7 +13,7 @@ def main(cfg: DictConfig):
     name = model_params.pop("name")
     vae = build_model("name", **model_params)
 
-    device = torch.device("cuda:0" if cfg.exp_params.use_gpu and torch.cuda.is_available else "cpu")
+    device = torch.device("cuda" if cfg.exp_params.use_gpu and torch.cuda.is_available else "cpu")
     vae = vae.to(device)
 
     trainer_params = OmegaConf.to_container(cfg.trainer_params)
@@ -22,7 +23,7 @@ def main(cfg: DictConfig):
     vae.train()
 
     data_params = OmegaConf.to_container(cfg.data_params)
-    train_dataloader, _ = load_vae_dataset(data_params**)
+    train_dataloader, _ = load_vae_dataset(**data_params)
 
     train_loss_avgs = []
 
