@@ -128,7 +128,7 @@ class VanillaVAE(nn.Module):
         """
         Compute ELBO objective for VAE with Gaussian posterior, Bernoulli likelihood, and Gaussian prior.
         OG VAE paper derives exact closed form KL term inside ELBO, by deriving closed-form KL divergence when both posterior and prior are Gaussian.
-        The reconstruction term inside ELBRO is an unbiased estimate.
+        The reconstruction term inside ELBO is an unbiased estimate.
         Args:
             x_recon: reconstructed image probability x_recon
             x: original input images [N, C, H, W]
@@ -140,7 +140,7 @@ class VanillaVAE(nn.Module):
         N = x.shape[0]
 
         # first part of ELBO loss: reconstruction loss
-        loss_recon = F.binary_cross_entropy(x_recon, x, reduction="mean")
+        loss_recon = F.binary_cross_entropy(x_recon, x, reduction="sum") / N
 
         # second part of ELBO loss: KL divergence between Gaussian posterior and prior
         loss_kl = -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp()) / N
