@@ -1,2 +1,3 @@
-outputs
-data
+slurm_logs
+eval.sh
+train.sh

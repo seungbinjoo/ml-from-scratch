@@ -36,6 +36,7 @@ def main(cfg: DictConfig):
         for img_batch, _ in train_dataloader:
 
             # forward pass: encode and decode
+            img_batch = img_batch.to(device)
             x_recon, x, mu, logvar = vae(img_batch)
 
             # compute VAE loss

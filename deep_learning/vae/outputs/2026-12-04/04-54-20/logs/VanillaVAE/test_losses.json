@@ -1,0 +1,10 @@
+{
+  "checkpoint": "outputs/2026-12-04/04-54-20/logs/VanillaVAE/checkpoint.pt",
+  "epoch": 99,
+  "num_batches": 79,
+  "test_losses": {
+    "loss": 153.79650763016713,
+    "recon": 147.6899968400786,
+    "kl": 6.106510868555383
+  }
+}

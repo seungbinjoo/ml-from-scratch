@@ -1,0 +1,21 @@
+model_params:
+  name: VanillaVAE
+  in_channels: 1
+  latent_dim: 2
+  hidden_dims:
+  - 64
+  - 128
+  img_size: 28
+data_params:
+  data_path: ./data/MNIST
+  dataset: MNIST
+  batch_size: 128
+exp_params:
+  use_gpu: true
+trainer_params:
+  lr: 0.001
+  weight_decay: 1.0e-05
+  num_epochs: 100
+logging_params:
+  save_dir: logs/
+  name: VanillaVAE
