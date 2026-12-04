@@ -7,9 +7,10 @@ def load_vae_dataset(
         batch_size: int
     ):
     if dataset == "MNIST":
-        load_mnist(data_path, batch_size)
+        train_dataloader, test_dataloader = load_mnist(data_path, batch_size)
     else:
         raise NoDatasetError("Dataset not implemented.")
+    return train_dataloader, test_dataloader
 
 def load_mnist(
         data_path: str,
@@ -19,7 +20,7 @@ def load_mnist(
     from torchvision.datasets import MNIST
 
     img_transform = transforms.Compose([
-        transforms.ToTensor
+        transforms.ToTensor()
     ])
 
     train_dataset = MNIST(root=data_path, download=True, train=True, transform=img_transform)

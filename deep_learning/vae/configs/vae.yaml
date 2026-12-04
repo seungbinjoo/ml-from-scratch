@@ -11,10 +11,10 @@ data_params:
   batch_size: 128
 
 exp_params:
- use_gpu: True
+  use_gpu: True
 
 trainer_params:
-  learning_rate: 0.001
+  lr: 0.001
   weight_decay: 1e-5
   num_epochs: 100
 

@@ -30,7 +30,7 @@ def main():
     totals, num_batches = {}, 0
 
     with torch.no_grad():
-        for img_batch in test_dataloader:
+        for img_batch, _ in test_dataloader:
             img_batch = img_batch.to(device)
             x_recon, x, mu, logvar = vae(img_batch)
             loss = vae.loss_function(x_recon, x, mu, logvar)
@@ -70,7 +70,7 @@ def main():
         latent = torch.randn(100, params["latent_dim"], device=device)
 
         # reconstruct images from the latent vectors
-        img_recon = vae.decoder(latent)
+        img_recon = vae.decode(latent)
         img_recon = img_recon.cpu()
 
     save_image_grid(img_recon, parent_path / "prior_samples.png", title="Samples from the prior")
@@ -93,7 +93,7 @@ def main():
 
             # reconstruct images from the latent vectors
             latents = latents.to(device)
-            image_recon = vae.decoder(latents)
+            image_recon = vae.decode(latents)
             image_recon = image_recon.cpu()
 
         save_image_grid(image_recon, parent_path / "latent_space_2d.png", nrow=20, title="2D latent space")
