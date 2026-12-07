@@ -2,7 +2,7 @@ import torch
 import torch.nn.functional as F
 from torch import nn
 from torch import Tensor
-from typing import List, Any
+from typing import List, Dict, Any
 
 class ConditionalVAE(nn.Module):
     """
@@ -15,7 +15,7 @@ class ConditionalVAE(nn.Module):
 
     Encoder q_{phi}(z|x,y): takes an image y and its label x, and outputs the mean and log-variance of a Gaussian over z.
     Decoder p_{theta}(y|x,z): takes a latent code z and label x, and outputs the parameters of a Bernoulli distribution over pixels.
-    Prior p_{theta}(z|x): takes a label x, and produces a latent code z. Used at generation time.
+    Prior p_{theta}(z|x): takes a label x, and produces parameters of Gaussian distribution over latent codes z. Used at generation time.
     """
 
     def __init__(
@@ -29,6 +29,8 @@ class ConditionalVAE(nn.Module):
         ) -> None:
         super().__init__()
         self.latent_dim = latent_dim
+        self.num_classes = num_classes
+        self.img_size = img_size
         input_channels = in_channels + 1 # extra channel for image labels
 
         # layer for transforming one-hot label vector into an extra image channel
@@ -60,7 +62,7 @@ class ConditionalVAE(nn.Module):
         rev = hidden_dims[::-1]
         modules = []
 
-        self.decoder_input = nn.Linear(latent_dim, flat_dim)
+        self.decoder_input = nn.Linear(latent_dim + num_classes, flat_dim)
 
         for i in range(len(rev) - 1):
             modules.append(
@@ -75,6 +77,24 @@ class ConditionalVAE(nn.Module):
             nn.ConvTranspose2d(rev[-1], input_channels, kernel_size=3, stride=2, padding=1, output_padding=1),
             nn.Sigmoid()
         )
+
+        # sanity check output image y dimensions
+        with torch.no_grad():
+            dummy = torch.zeros(1, latent_dim + num_classes)
+            dummy_out = self.decoder_input(dummy_out)
+            dummy_out = self.decoder(dummy_out)
+            dummy_out = self.decoder_output(dummy_out)
+            assert dummy_out.shape == (1, in_channels, img_size, img_size)
+
+        # build prior network
+        self.prior_net = nn.Sequential(
+            nn.Linear(num_classes, 16),
+            nn.ReLU(),
+            nn.Linear(16, 16),
+            nn.ReLU()
+        )
+        self.prior_mu = nn.Linear(16, latent_dim)
+        self.prior_logvar = nn.Linear(16, latent_dim)
 
     def encode(self, input: Tensor) -> List[Tensor]:
         """
@@ -104,6 +124,19 @@ class ConditionalVAE(nn.Module):
         result = self.decoder_output(result)
         return result
 
+    def prior(self, input: Tensor) -> Tensor:
+        """
+        Prior network forward pass.
+        Args:
+            input: image labels x, shape [N, 10]
+        Returns:
+            A list ``[mu, logvar]``, each of shape [N, latent_dim]
+        """
+        result = self.prior_net(input)
+        mu = self.prior_mu(result)
+        logvar = self.prior_logvar(result)
+        return (mu, logvar)
+
     def reparameterize(self, mu: Tensor, logvar: Tensor) -> Tensor:
         """
         Reparameterization trick: sample from Gaussian posterior z ~ q_{phi}(z|x,y) = N(mu, var) in a differentiable manner,
@@ -121,22 +154,31 @@ class ConditionalVAE(nn.Module):
 
         return mu + std * eps
 
-    def forward(self, input: Tensor) -> Tensor:
+    def forward(self, input: Tensor, **kwargs) -> Tensor:
         """
-        Given images y and labels x, compute encoder forward pass, decoder forward pass.
+        Given images y and labels x, compute encoder forward pass z ~ q_{phi}(z|x,y), decoder forward pass y ~ p_{theta}(y|x,z).
         Args:
-            inputs: A tensor of shape [N, C, H, W], representing a batch of data points, i.e., images
+            input: A tensor of shape [N, C, H, W], representing a batch of images y
         Returns:
-            A list of tensors ``[probabilities per pixel, original input images, mean of Gaussian posterior, log-variance of Gaussian posterior]``
+            A list of tensors ``[probabilities per pixel, original images y, image labels x, mean of Gaussian posterior, log-variance of Gaussian posterior]``
         """
-        mu, logvar = self.encode(input)
+        img_labels = kwargs['label']
+        emb_label = self.embed_label(img_labels)
+        emb_label = emb_label.view(-1, 1, self.img_size, self.img_size)
+        result = torch.cat([input, emb_label], dim = 1)
+        mu_q, logvar_q = self.encode(result)
 
         # differentiable sampling step
-        z = self.reparameterize(mu, logvar)
+        z = self.reparameterize(mu_q, logvar_q)
 
-        return [self.decode(z), input, mu, logvar]
+        # prior network forward pass
+        mu_p, logvar_p = self.prior(img_labels)
 
-    def loss_function(self, y_recon: Tensor, y: Tensor, mu: Tensor, logvar: Tensor, **kwargs) -> Tensor:
+        decoder_input = torch.cat([img_labels, z], dim = 1)
+
+        return [self.decode(decoder_input), input, img_labels, mu_q, logvar_q, mu_p, logvar_p]
+
+    def loss_function(self, y_recon: Tensor, y: Tensor, mu_q: Tensor, logvar_q: Tensor, mu_p: Tensor, logvar_p: Tensor, **kwargs) -> Dict:
         """
         Compute ELBO objective for CVAE with Gaussian posterior, Bernoulli likelihood, and Gaussian prior.
         OG VAE paper derives exact closed form KL term inside ELBO, by deriving closed-form KL divergence when both posterior and prior are Gaussian.
@@ -144,8 +186,10 @@ class ConditionalVAE(nn.Module):
         Args:
             y_recon: reconstructed image probability y_recon
             y: input images [N, C, H, W]
-            mu: mean of Gaussian posterior
-            logvar: log-variance of Gaussian posterior
+            mu_q: mean of Gaussian posterior
+            logvar_q: log-variance of Gaussian posterior
+            mu_p: mean of Gaussian prior
+            logvar_p: log-variance of Gaussian prior
         Returns:
             A dictionary containing loss, reconstruction loss, KL divergence
         """
@@ -155,25 +199,28 @@ class ConditionalVAE(nn.Module):
         loss_recon = F.binary_cross_entropy(y_recon, y, reduction="sum") / N
 
         # second part of ELBO loss: KL divergence between Gaussian posterior and prior
-        loss_kl = -0.5 * torch.sum(1 + logvar - mu.pow(2) - logvar.exp()) / N
+        loss_kl = torch.sum(0.5 * (logvar_p - logvar_q) + (logvar_q.exp() + (mu_q - mu_p).pow(2))/(2 * logvar_p.exp()) - 0.5) / N
 
         return {'loss': loss_recon + loss_kl, 'recon': loss_recon, 'kl': loss_kl}
 
-    def sample(self, x: Tensor, num_samples: int, current_device: int, **kwargs) -> Tensor:
+    def sample(self, x: Tensor, **kwargs) -> Tensor:
         """
-        Sampling from generative model: sample from latent space prior distribution, decode the latent code samples, and return reconstructed images.
+        Sampling from generative model: sample from latent space prior distribution z ~ p_{theta}(z|x) conditioned on image label x,
+        decode the latent code samples y ~ p_{theta}(y|x,z), and return generated images y.
         Args:
-            x: image label, as a one-hot vector
+            x: image labels, each label as a one-hot vector; overall shape [num_samples, 10]
             num_samples: integer representing number of desired samples
             current_device: integer for current device
         Returns:
             Sample reconstructed image probabilities of shape [num_samples, C, H, W]
         """
-        z = torch.randn(num_samples, self.latent_dim)
-        z = z.to(current_device)
-        return self.decode(z)
+        mu, logvar = self.prior(x)
+        std = torch.exp(0.5 * logvar)
+        z = torch.normal(mu, std)
+        decoder_input = torch.cat([x, z], dim = 1)
+        return self.decode(decoder_input)
 
-    def generate(self, x: Tensor, **kwargs) -> Tensor:
+    def generate(self, y: Tensor, **kwargs) -> Tensor:
         """
         Given an image label x and image y, output the reconstructed image y.
         Args:
@@ -181,4 +228,4 @@ class ConditionalVAE(nn.Module):
         Returns:
             Reconstructed images [N, C, H, W]
         """
-        return self.forward(x)[0]
+        return self.forward(y, **kwargs)[0]
