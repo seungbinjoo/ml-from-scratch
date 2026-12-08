@@ -20,7 +20,7 @@ class ConditionalVAE(nn.Module):
 
     def __init__(
             self,
-            in_channels: int,
+            img_channels: int,
             latent_dim: int,
             hidden_dims: List,
             img_size: int,
@@ -31,26 +31,27 @@ class ConditionalVAE(nn.Module):
         self.latent_dim = latent_dim
         self.num_classes = num_classes
         self.img_size = img_size
-        input_channels = in_channels + 1 # extra channel for image labels
+        in_channels = img_channels + 1 # extra channel for image labels
 
         # layer for transforming one-hot label vector into an extra image channel
         self.embed_label = nn.Linear(num_classes, img_size * img_size)
 
         # build encoder
         modules = []
+        prev = img_channels + 1
         for h_dim in hidden_dims:
             modules.append(
                 nn.Sequential(
-                    nn.Conv2d(in_channels, out_channels=h_dim, kernel_size=3, stride=2, padding=1),
+                    nn.Conv2d(prev, out_channels=h_dim, kernel_size=3, stride=2, padding=1),
                     nn.ReLU()
                 )
             )
-            in_channels = h_dim
+            prev = h_dim
         self.encoder = nn.Sequential(*modules)
 
         # infer flattened size with dummy forward pass
         with torch.no_grad():
-            dummy = torch.zeros(1, input_channels, img_size, img_size)
+            dummy = torch.zeros(1, in_channels, img_size, img_size)
             dummy_out = self.encoder(dummy)
             self.enc_final_shape = dummy_out.shape[1:]
             flat_dim = torch.flatten(dummy_out, start_dim=1).shape[1]
@@ -74,17 +75,15 @@ class ConditionalVAE(nn.Module):
         self.decoder = nn.Sequential(*modules)
 
         self.decoder_output = nn.Sequential(
-            nn.ConvTranspose2d(rev[-1], input_channels, kernel_size=3, stride=2, padding=1, output_padding=1),
+            nn.ConvTranspose2d(rev[-1], img_channels, kernel_size=3, stride=2, padding=1, output_padding=1),
             nn.Sigmoid()
         )
 
         # sanity check output image y dimensions
         with torch.no_grad():
             dummy = torch.zeros(1, latent_dim + num_classes)
-            dummy_out = self.decoder_input(dummy_out)
-            dummy_out = self.decoder(dummy_out)
-            dummy_out = self.decoder_output(dummy_out)
-            assert dummy_out.shape == (1, in_channels, img_size, img_size)
+            dummy_out = self.decode(dummy)
+            assert dummy_out.shape == (1, img_channels, img_size, img_size)
 
         # build prior network
         self.prior_net = nn.Sequential(
@@ -160,12 +159,12 @@ class ConditionalVAE(nn.Module):
         Args:
             input: A tensor of shape [N, C, H, W], representing a batch of images y
         Returns:
-            A list of tensors ``[probabilities per pixel, original images y, image labels x, mean of Gaussian posterior, log-variance of Gaussian posterior]``
+            A list of tensors ``[probabilities per pixel, original images y, mean of Gaussian posterior, log-variance of Gaussian posterior, mean of Gaussian prior, log-variance of Gaussian prior]``
         """
         img_labels = kwargs['label']
         emb_label = self.embed_label(img_labels)
         emb_label = emb_label.view(-1, 1, self.img_size, self.img_size)
-        result = torch.cat([input, emb_label], dim = 1)
+        result = torch.cat([input, emb_label], dim=1)
         mu_q, logvar_q = self.encode(result)
 
         # differentiable sampling step
@@ -174,9 +173,9 @@ class ConditionalVAE(nn.Module):
         # prior network forward pass
         mu_p, logvar_p = self.prior(img_labels)
 
-        decoder_input = torch.cat([img_labels, z], dim = 1)
+        decoder_input = torch.cat([img_labels, z], dim=1)
 
-        return [self.decode(decoder_input), input, img_labels, mu_q, logvar_q, mu_p, logvar_p]
+        return [self.decode(decoder_input), input, mu_q, logvar_q, mu_p, logvar_p]
 
     def loss_function(self, y_recon: Tensor, y: Tensor, mu_q: Tensor, logvar_q: Tensor, mu_p: Tensor, logvar_p: Tensor, **kwargs) -> Dict:
         """
@@ -209,22 +208,20 @@ class ConditionalVAE(nn.Module):
         decode the latent code samples y ~ p_{theta}(y|x,z), and return generated images y.
         Args:
             x: image labels, each label as a one-hot vector; overall shape [num_samples, 10]
-            num_samples: integer representing number of desired samples
-            current_device: integer for current device
         Returns:
             Sample reconstructed image probabilities of shape [num_samples, C, H, W]
         """
         mu, logvar = self.prior(x)
         std = torch.exp(0.5 * logvar)
         z = torch.normal(mu, std)
-        decoder_input = torch.cat([x, z], dim = 1)
+        decoder_input = torch.cat([x, z], dim=1)
         return self.decode(decoder_input)
 
     def generate(self, y: Tensor, **kwargs) -> Tensor:
         """
         Given an image label x and image y, output the reconstructed image y.
         Args:
-            x: input labels as one-hot vectors, x of shape [N, num_classes]
+            y: images [N, C, H, W]
         Returns:
             Reconstructed images [N, C, H, W]
         """
