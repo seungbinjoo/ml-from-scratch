@@ -3,8 +3,9 @@ import torch.nn.functional as F
 from torch import nn
 from torch import Tensor
 from typing import List, Dict, Any
+from .base import BaseVAE
 
-class ConditionalVAE(nn.Module):
+class ConditionalVAE(BaseVAE):
     """
     Conditional variational autoencoder (CVAE) implementation suitable for MNIST dataset.
     The code implements a Gaussian posterior, and a Bernoulli generative model.
@@ -81,8 +82,9 @@ class ConditionalVAE(nn.Module):
 
         # sanity check output image y dimensions
         with torch.no_grad():
-            dummy = torch.zeros(1, latent_dim + num_classes)
-            dummy_out = self.decode(dummy)
+            dummy = torch.zeros(1, latent_dim)
+            dummy_labels = torch.zeros(1, num_classes)
+            dummy_out = self.decode(dummy, dummy_labels)
             assert dummy_out.shape == (1, img_channels, img_size, img_size)
 
         # build prior network
@@ -95,46 +97,58 @@ class ConditionalVAE(nn.Module):
         self.prior_mu = nn.Linear(16, latent_dim)
         self.prior_logvar = nn.Linear(16, latent_dim)
 
-    def encode(self, input: Tensor) -> List[Tensor]:
+    def encode(self, imgs: Tensor, labels=None, **kwargs) -> List[Tensor]:
         """
         Encode label x and image y into the parameters of the Gaussian posterior q_{phi}(z|x,y).
         Args:
-            input: Input images of shape [N, C+1, H, W], where C is the number of channels in the image, and C+1 accounts for extra channel representing the transformed labels
+            imgs: Input images of shape [N, C, H, W], where C is the number of channels in the image
+            labels: One-hot vector labels corresponding to images  [N, num_classes]
         Returns:
             A list ``[mu, logvar]``, each of shape [N, latent_dim]
         """
-        result = self.encoder(input)
+        labels = self.prepare_labels(labels)
+        emb_label = self.embed_label(labels)
+        emb_label = emb_label.view(-1, 1, self.img_size, self.img_size)
+        result = torch.cat([imgs, emb_label], dim=1)
+        result = self.encoder(result)
         result = torch.flatten(result, start_dim=1)
         mu = self.fc_mu(result)
         logvar = self.fc_logvar(result)
-        return (mu, logvar)
+        return [mu, logvar]
 
-    def decode(self, input: Tensor) -> Any:
+    def decode(self, z: Tensor, labels=None, **kwargs) -> Tensor:
         """
         Decode latent codes z and image labels x into the parameters of the Bernoulli likelihood p_{theta}(y|x,z).
         Args:
-            input: Input latent code concatenated with image labels; tensor of shape [N, latent_dim + num_classes]
+            z: Input latent codes; tensor of shape [N, latent_dim]
+            labels: One-hot vector labels corresponding to images  [N, num_classes]
         Returns:
             A tensor of probabilities per pixel [N, C, H, W], in [0, 1]
         """
-        result = self.decoder_input(input)
+        labels = self.prepare_labels(labels)
+        result = torch.cat([labels, z], dim=1)
+        result = self.decoder_input(result)
         result = result.view(-1, *self.enc_final_shape)
         result = self.decoder(result)
         result = self.decoder_output(result)
         return result
 
-    def prior(self, input: Tensor) -> Tensor:
+    def prepare_labels(self, labels):
+        pass
+
+    def prior(self, x: Tensor) -> Tensor:
         """
         Prior network forward pass.
         Args:
-            input: image labels x, shape [N, 10]
+            x: image labels x, shape [N, num_classes]
         Returns:
             A list ``[mu, logvar]``, each of shape [N, latent_dim]
         """
-        result = self.prior_net(input)
+        labels = self.prepare_labels(labels)
+        result = self.prior_net(x)
         mu = self.prior_mu(result)
         logvar = self.prior_logvar(result)
-        return (mu, logvar)
+        return [mu, logvar]
 
     def reparameterize(self, mu: Tensor, logvar: Tensor) -> Tensor:
         """
@@ -153,45 +167,53 @@ class ConditionalVAE(nn.Module):
 
         return mu + std * eps
 
-    def forward(self, input: Tensor, **kwargs) -> Tensor:
+    def forward(self, imgs: Tensor, labels=None, **kwargs) -> Dict:
         """
         Given images y and labels x, compute encoder forward pass z ~ q_{phi}(z|x,y), decoder forward pass y ~ p_{theta}(y|x,z).
         Args:
             input: A tensor of shape [N, C, H, W], representing a batch of images y
+            labels: One-hot vector labels corresponding to images  [N, num_classes]
         Returns:
-            A list of tensors ``[probabilities per pixel, original images y, mean of Gaussian posterior, log-variance of Gaussian posterior, mean of Gaussian prior, log-variance of Gaussian prior]``
+            A dict of tensors ``{probabilities per pixel, original images y, mean of Gaussian posterior, log-variance of Gaussian posterior, mean of Gaussian prior, log-variance of Gaussian prior}``
         """
-        img_labels = kwargs['label']
-        emb_label = self.embed_label(img_labels)
-        emb_label = emb_label.view(-1, 1, self.img_size, self.img_size)
-        result = torch.cat([input, emb_label], dim=1)
-        mu_q, logvar_q = self.encode(result)
+        mu_q, logvar_q = self.encode(imgs, labels)
 
         # differentiable sampling step
         z = self.reparameterize(mu_q, logvar_q)
 
         # prior network forward pass
-        mu_p, logvar_p = self.prior(img_labels)
+        mu_p, logvar_p = self.prior(labels)
 
-        decoder_input = torch.cat([img_labels, z], dim=1)
+        result = {
+            "recon": self.decode(z, labels),
+            "imgs": imgs,
+            "mu_q": mu_q,
+            "logvar_q": logvar_q,
+            "mu_p": mu_p,
+            "logvar_p": logvar_p,
+        }
 
-        return [self.decode(decoder_input), input, mu_q, logvar_q, mu_p, logvar_p]
+        return result
 
-    def loss_function(self, y_recon: Tensor, y: Tensor, mu_q: Tensor, logvar_q: Tensor, mu_p: Tensor, logvar_p: Tensor, **kwargs) -> Dict:
+    def loss_function(self, outputs: Dict, **kwargs) -> Dict:
         """
         Compute ELBO objective for CVAE with Gaussian posterior, Bernoulli likelihood, and Gaussian prior.
         OG VAE paper derives exact closed form KL term inside ELBO, by deriving closed-form KL divergence when both posterior and prior are Gaussian.
         The reconstruction term inside ELBO is an unbiased estimate.
         Args:
-            y_recon: reconstructed image probability y_recon
-            y: input images [N, C, H, W]
-            mu_q: mean of Gaussian posterior
-            logvar_q: log-variance of Gaussian posterior
-            mu_p: mean of Gaussian prior
-            logvar_p: log-variance of Gaussian prior
+            outputs: dict containing the following:
+                y_recon: reconstructed image probability y_recon
+                y: input images [N, C, H, W]
+                mu_q: mean of Gaussian posterior
+                logvar_q: log-variance of Gaussian posterior
+                mu_p: mean of Gaussian prior
+                logvar_p: log-variance of Gaussian prior
         Returns:
             A dictionary containing loss, reconstruction loss, KL divergence
         """
+        y_recon, y = outputs["recon"], outputs["imgs"]
+        mu_q, logvar_q, mu_p, logvar_p = outputs["mu_q"], outputs["logvar_q"], outputs["mu_p"], outputs["logvar_p"]
+
         N = y.shape[0]
 
         # first part of ELBO loss: reconstruction loss
@@ -202,27 +224,30 @@ class ConditionalVAE(nn.Module):
 
         return {'loss': loss_recon + loss_kl, 'recon': loss_recon, 'kl': loss_kl}
 
-    def sample(self, x: Tensor, **kwargs) -> Tensor:
+    def sample(self, num_samples: int, device: int, labels=None, **kwargs) -> Tensor:
         """
         Sampling from generative model: sample from latent space prior distribution z ~ p_{theta}(z|x) conditioned on image label x,
         decode the latent code samples y ~ p_{theta}(y|x,z), and return generated images y.
         Args:
-            x: image labels, each label as a one-hot vector; overall shape [num_samples, 10]
+            num_samples: integer representing number of desired samples
+            current_device: integer for current device
+            labels: image labels, each label as a one-hot vector; overall shape [num_samples, num_classes]
         Returns:
             Sample reconstructed image probabilities of shape [num_samples, C, H, W]
         """
-        mu, logvar = self.prior(x)
+        mu, logvar = self.prior(labels)
         std = torch.exp(0.5 * logvar)
         z = torch.normal(mu, std)
-        decoder_input = torch.cat([x, z], dim=1)
-        return self.decode(decoder_input)
+        z = z.to(device)
+        return self.decode(z, labels)
 
-    def generate(self, y: Tensor, **kwargs) -> Tensor:
+    def generate(self, imgs: Tensor, labels=None, **kwargs) -> Tensor:
         """
         Given an image label x and image y, output the reconstructed image y.
         Args:
-            y: images [N, C, H, W]
+            imgs: images [N, C, H, W]
+            labels: image labels, each label as a one-hot vector; overall shape [num_samples, num_classes]
         Returns:
             Reconstructed images [N, C, H, W]
         """
-        return self.forward(y, **kwargs)[0]
+        return self.forward(imgs, labels, **kwargs)["recon"]

@@ -1,7 +1,10 @@
+from .base import BaseVAE
 from .vae import VanillaVAE
+from .cvae import ConditionalVAE
 
 MODELS = {
     "VanillaVAE": VanillaVAE,
+    "ConditionalVAE": ConditionalVAE,
 }
 
 def build_model(name: str, **kwargs):

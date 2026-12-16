@@ -1,6 +1,6 @@
 model_params:
-  name: "VanillaVAE"
-  in_channels: 1
+  name: "ConditionalVAE"
+  img_channels: 1
   latent_dim: 2
   hidden_dims: [64, 128]
   img_size: 28
@@ -21,4 +21,4 @@ trainer_params:
 
 logging_params:
   save_dir: "logs/"
-  name: "VanillaVAE"
+  name: "ConditionalVAE"
