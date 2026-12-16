@@ -1,13 +1,13 @@
 from abc import abstractmethod, ABC
 from torch import nn
 from torch import Tensor
-from typing import Any, Dict, List
+from typing import Dict, List
 
 class BaseVAE(nn.Module, ABC):
 
     @abstractmethod
     def encode(self, imgs: Tensor, labels=None, **kwargs) -> List[Tensor]:
-        """Takes `input` tensor. Returns a list of tensors (representing parameters of a distribution)."""
+        """Takes `imgs` tensor. Returns a list of tensors (representing parameters of a distribution)."""
         pass
 
     @abstractmethod

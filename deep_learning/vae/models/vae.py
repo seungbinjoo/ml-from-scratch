@@ -69,7 +69,7 @@ class VanillaVAE(BaseVAE):
         """
         Encode input image into the parameters of the Gaussian posterior q_{phi}(z|x).
         Args:
-            input: Input images of shape [N, C, H, W]
+            imgs: Input images of shape [N, C, H, W]
             labels: Not used
         Returns:
             A list ``[mu, logvar]``, each of shape [N, latent_dim]
@@ -165,7 +165,7 @@ class VanillaVAE(BaseVAE):
         Returns:
             Sample reconstructed image probabilities of shape [num_samples, C, H, W]
         """
-        z = torch.randn(num_samples, self.latent_dim)
+        z = torch.randn(num_samples, self.latent_dim, device=device)
         z = z.to(device)
         return self.decode(z)
 
@@ -178,4 +178,4 @@ class VanillaVAE(BaseVAE):
         Returns:
             Reconstructed images [N, C, H, W]
         """
-        return self.forward(imgs)["recon"]
+        return self.forward(imgs, labels)["recon"]

@@ -102,11 +102,11 @@ class ConditionalVAE(BaseVAE):
         Encode label x and image y into the parameters of the Gaussian posterior q_{phi}(z|x,y).
         Args:
             imgs: Input images of shape [N, C, H, W], where C is the number of channels in the image
-            labels: One-hot vector labels corresponding to images  [N, num_classes]
+            labels: One-hot vector labels corresponding to images, shape [N, num_classes] or integer class indices
         Returns:
             A list ``[mu, logvar]``, each of shape [N, latent_dim]
         """
-        labels = self.prepare_labels(labels)
+        labels = self._prepare_labels(labels)
         emb_label = self.embed_label(labels)
         emb_label = emb_label.view(-1, 1, self.img_size, self.img_size)
         result = torch.cat([imgs, emb_label], dim=1)
@@ -121,11 +121,11 @@ class ConditionalVAE(BaseVAE):
         Decode latent codes z and image labels x into the parameters of the Bernoulli likelihood p_{theta}(y|x,z).
         Args:
             z: Input latent codes; tensor of shape [N, latent_dim]
-            labels: One-hot vector labels corresponding to images  [N, num_classes]
+            labels: One-hot vector labels corresponding to images, shape [N, num_classes] or integer class indices
         Returns:
             A tensor of probabilities per pixel [N, C, H, W], in [0, 1]
         """
-        labels = self.prepare_labels(labels)
+        labels = self._prepare_labels(labels)
         result = torch.cat([labels, z], dim=1)
         result = self.decoder_input(result)
         result = result.view(-1, *self.enc_final_shape)
@@ -133,18 +133,32 @@ class ConditionalVAE(BaseVAE):
         result = self.decoder_output(result)
         return result
 
-    def prepare_labels(self, labels):
-        pass
+    def _prepare_labels(self, labels):
+        if labels is None:
+            raise ValueError("ConditionalVAE requires labels; pass labels=... to forward/encode/decode/sample.")
 
-    def prior(self, x: Tensor) -> Tensor:
+        device = next(self.parameters()).device
+        labels = labels.to(device)
+
+        if len(labels.shape) == 1:
+            labels = F.one_hot(labels.long(), self.num_classes)
+        elif len(labels.shape) == 2 and labels.shape[1] == self.num_classes:
+            pass
+        else:
+            raise ValueError(f"labels must have shape [N] or [N, {self.num_classes}]")
+
+        return labels.float()
+        
+
+    def prior(self, labels: Tensor) -> List[Tensor]:
         """
         Prior network forward pass.
         Args:
-            x: image labels x, shape [N, num_classes]
+            labels: One-hot vector labels corresponding to images, shape [N, num_classes] or integer class indices
         Returns:
             A list ``[mu, logvar]``, each of shape [N, latent_dim]
         """
-        labels = self.prepare_labels(labels)
+        labels = self._prepare_labels(labels)
         result = self.prior_net(x)
         mu = self.prior_mu(result)
         logvar = self.prior_logvar(result)
@@ -171,8 +185,8 @@ class ConditionalVAE(BaseVAE):
         """
         Given images y and labels x, compute encoder forward pass z ~ q_{phi}(z|x,y), decoder forward pass y ~ p_{theta}(y|x,z).
         Args:
-            input: A tensor of shape [N, C, H, W], representing a batch of images y
-            labels: One-hot vector labels corresponding to images  [N, num_classes]
+            imgs: A tensor of shape [N, C, H, W], representing a batch of images y
+            labels: One-hot vector labels corresponding to images, shape [N, num_classes] or integer class indices
         Returns:
             A dict of tensors ``{probabilities per pixel, original images y, mean of Gaussian posterior, log-variance of Gaussian posterior, mean of Gaussian prior, log-variance of Gaussian prior}``
         """
@@ -230,8 +244,8 @@ class ConditionalVAE(BaseVAE):
         decode the latent code samples y ~ p_{theta}(y|x,z), and return generated images y.
         Args:
             num_samples: integer representing number of desired samples
-            current_device: integer for current device
-            labels: image labels, each label as a one-hot vector; overall shape [num_samples, num_classes]
+            device: integer for current device
+            labels: One-hot vector labels corresponding to images, shape [N, num_classes] or integer class indices
         Returns:
             Sample reconstructed image probabilities of shape [num_samples, C, H, W]
         """
@@ -246,7 +260,7 @@ class ConditionalVAE(BaseVAE):
         Given an image label x and image y, output the reconstructed image y.
         Args:
             imgs: images [N, C, H, W]
-            labels: image labels, each label as a one-hot vector; overall shape [num_samples, num_classes]
+            labels: One-hot vector labels corresponding to images, shape [N, num_classes] or integer class indices
         Returns:
             Reconstructed images [N, C, H, W]
         """

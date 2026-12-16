@@ -26,21 +26,25 @@ def main(cfg: DictConfig):
     data_params = OmegaConf.to_container(cfg.data_params)
     train_dataloader, _ = load_vae_dataset(**data_params)
 
-    train_loss_avgs = []
+    train_loss_avgs = {
+        "loss": [],
+        "recon": [],
+        "kl": [],
+    }
 
     print("Begin training loop...")
     for epoch in tqdm(range(num_epochs)):
         train_loss_avgs.append(0)
         num_batches = 0
 
-        for img_batch, _ in train_dataloader:
+        for img_batch, labels_batch in train_dataloader:
 
             # forward pass: encode and decode
-            img_batch = img_batch.to(device)
-            x_recon, x, mu, logvar = vae(img_batch)
+            img_batch, labels_batch = img_batch.to(device), labels_batch.to(device)
+            result_dict = vae(img_batch, labels_batch)
 
             # compute VAE loss
-            loss = vae.loss_function(x_recon, x, mu, logvar)
+            loss = vae.loss_function(result_dict)
 
             # backpropagation
             optimizer.zero_grad()
@@ -50,12 +54,14 @@ def main(cfg: DictConfig):
             optimizer.step()
 
             # logging
-            train_loss_avgs[-1] += loss['loss'].item()
+            for k in train_loss_avgs.keys():
+                train_loss_avgs[k][-1] += loss[k].item()
             num_batches += 1
-        
-        train_loss_avgs[-1] /= num_batches
 
-        print(f"Epoch {epoch} / {num_epochs}. Average loss: {loss['loss']}. Average reconstruction loss: {loss['recon']}. Average kl loss: {loss['kl']}.")
+        for k in train_loss_avgs.keys():
+            train_loss_avgs[k][-1] /= num_batches
+
+        print(f"Epoch {epoch} / {num_epochs}. loss: {loss['loss']/num_batches}. Average reconstruction loss: {loss['recon']/num_batches}. Average kl loss: {loss['kl']/num_batches}.")
 
     # save training curve
     fig = plt.figure()
