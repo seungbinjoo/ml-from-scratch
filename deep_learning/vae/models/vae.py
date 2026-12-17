@@ -94,22 +94,6 @@ class VanillaVAE(BaseVAE):
         result = self.decoder_output(result)
         return result
 
-    def reparameterize(self, mu: Tensor, logvar: Tensor) -> Tensor:
-        """
-        Reparameterization trick: sample from Gaussian posterior z ~ q_{phi}(z|x) = N(mu, var) in a differentiable manner,
-        by sampling from eps ~ N(0, 1) and externalizing randomness.
-        Args:
-            mu: mean of Gaussian posterior q_{phi}(z|x)
-            logvar: log-variance of Gaussian posterior q_{phi}(z|x)
-        Returns:
-            A tensor of shape [N, latent_dim], representing sample codes in latent space
-        """
-        # compute Cholesky decomposition L; the diagonal (factorized) case, where std plays the role of the diagonal L
-        std = torch.exp(0.5 * logvar)
-        eps = torch.randn_like(std)
-
-        return mu + std * eps
-
     def forward(self, imgs: Tensor, labels=None, **kwargs) -> Dict:
         """
         Given input images, compute encoder forward pass, decoder forward pass.
@@ -168,14 +152,3 @@ class VanillaVAE(BaseVAE):
         device = next(self.parameters()).device
         z = torch.randn(num_samples, self.latent_dim, device=device)
         return self.decode(z)
-
-    def generate(self, imgs: Tensor, labels=None, **kwargs) -> Tensor:
-        """
-        Given an input images, output the reconstructed image.
-        Args:
-            imgs: input images x of shape [N, C, H, W]
-            labels: not used
-        Returns:
-            Reconstructed images [N, C, H, W]
-        """
-        return self.forward(imgs, labels)["recon"]

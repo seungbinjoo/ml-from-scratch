@@ -159,23 +159,6 @@ class ConditionalVAE(BaseVAE):
         logvar = self.prior_logvar(result)
         return [mu, logvar]
 
-    def reparameterize(self, mu: Tensor, logvar: Tensor) -> Tensor:
-        """
-        Reparameterization trick: sample from Gaussian posterior z ~ q_{phi}(z|x,y) = N(mu, var) in a differentiable manner,
-        by sampling from eps ~ N(0, 1) and externalizing randomness.
-        Args:
-            mu: mean of Gaussian posterior q_{phi}(z|x,y)
-            logvar: log-variance of Gaussian posterior q_{phi}(z|x,y)
-        Returns:
-            A tensor of shape [N, latent_dim], representing sample codes in latent space
-        """
-        # compute Cholesky decomposition L; the diagonal (factorized) case, where std plays the role of the diagonal L
-        std = torch.exp(0.5 * logvar)
-
-        eps = torch.randn_like(std)
-
-        return mu + std * eps
-
     def forward(self, imgs: Tensor, labels=None, **kwargs) -> Dict:
         """
         Given images y and labels x, compute encoder forward pass z ~ q_{phi}(z|x,y), decoder forward pass y ~ p_{theta}(y|x,z).
@@ -250,14 +233,3 @@ class ConditionalVAE(BaseVAE):
         mu, logvar = self.prior(labels)
         z = self.reparameterize(mu, logvar)
         return self.decode(z, labels)
-
-    def generate(self, imgs: Tensor, labels=None, **kwargs) -> Tensor:
-        """
-        Given an image label x and image y, output the reconstructed image y.
-        Args:
-            imgs: images [N, C, H, W]
-            labels: One-hot vector labels corresponding to images, shape [N, num_classes] or integer class indices
-        Returns:
-            Reconstructed images [N, C, H, W]
-        """
-        return self.forward(imgs, labels, **kwargs)["recon"]
