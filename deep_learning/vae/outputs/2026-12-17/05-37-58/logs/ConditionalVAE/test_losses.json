@@ -1,0 +1,10 @@
+{
+  "checkpoint": "outputs/2026-12-17/05-37-58/logs/ConditionalVAE/checkpoint.pt",
+  "epoch": 99,
+  "num_batches": 79,
+  "test_losses": {
+    "loss": 130.78384235237218,
+    "recon": 126.08360754085493,
+    "kl": 4.700234938271438
+  }
+}
