@@ -165,8 +165,8 @@ class VanillaVAE(BaseVAE):
         Returns:
             Sample reconstructed image probabilities of shape [num_samples, C, H, W]
         """
+        device = next(self.parameters()).device
         z = torch.randn(num_samples, self.latent_dim, device=device)
-        z = z.to(device)
         return self.decode(z)
 
     def generate(self, imgs: Tensor, labels=None, **kwargs) -> Tensor:

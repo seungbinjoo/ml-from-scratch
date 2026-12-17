@@ -30,10 +30,10 @@ def main():
     totals, num_batches = {}, 0
 
     with torch.no_grad():
-        for img_batch, _ in test_dataloader:
-            img_batch = img_batch.to(device)
-            x_recon, x, mu, logvar = vae(img_batch)
-            loss = vae.loss_function(x_recon, x, mu, logvar)
+        for img_batch, labels_batch in test_dataloader:
+            img_batch, labels_batch = img_batch.to(device), labels_batch.to(device)
+            outputs = vae(img_batch, labels_batch)
+            loss = vae.loss_function(outputs)
 
             for key, value in loss.items():
                 totals[key] = totals.get(key, 0.0) + value.item()
@@ -57,46 +57,46 @@ def main():
 
     # visualize reconstructions
     images, labels = next(iter(test_dataloader))
-    images = images[:50]
+    images, labels = images[:50], labels[:50]
 
     save_image_grid(images, parent_path / "original_images.png", title="Original images")
 
-    recon = reconstruct(images, vae, device)
-    save_image_grid(recon, parent_path / "reconstructions.png", title="VAE reconstructions")
+    recon = reconstruct(images, labels, vae, device)
+    save_image_grid(recon, parent_path / "reconstructions.png", title="Reconstructions")
 
     # sample latent vector from prior (VAE as a generator)
     with torch.no_grad():
-        # sample latent vectors from the normal distribution
-        latent = torch.randn(100, params["latent_dim"], device=device)
+        labels_sample = torch.arange(10).repeat_interleave(10)
 
-        # reconstruct images from the latent vectors
-        img_recon = vae.decode(latent)
+        # sample latent vectors from the normal distribution and decode
+        img_recon = vae.sample(100, device, labels_sample)
         img_recon = img_recon.cpu()
 
     save_image_grid(img_recon, parent_path / "prior_samples.png", title="Samples from the prior")
 
     # show latent space
-    latent_dim = params["latent_dim"]
-    if latent_dim != 2:
-        print(f"latent_dim is {latent_dim}, need 2 for the latent space plot. Skipping.")
-    else:
-        with torch.no_grad():
-            # create a sample grid in 2d latent space
-            latent_x = np.linspace(-1.5, 1.5, 20)
-            latent_y = np.linspace(-1.5, 1.5, 20)
-            latents = torch.FloatTensor(len(latent_y), len(latent_x), 2)
-            for i, lx in enumerate(latent_x):
-                for j, ly in enumerate(latent_y):
-                    latents[j, i, 0] = lx
-                    latents[j, i, 1] = ly
-            latents = latents.view(-1, 2)  # flatten grid into a batch
+    if getattr(vae, "num_classes", None) is None:  # unconditional models only
+        latent_dim = vae.latent_dim
+        if latent_dim != 2:
+            print(f"latent_dim is {latent_dim}, need 2 for the latent space plot. Skipping.")
+        else:
+            with torch.no_grad():
+                # create a sample grid in 2d latent space
+                latent_x = np.linspace(-1.5, 1.5, 20)
+                latent_y = np.linspace(-1.5, 1.5, 20)
+                latents = torch.FloatTensor(len(latent_y), len(latent_x), 2)
+                for i, lx in enumerate(latent_x):
+                    for j, ly in enumerate(latent_y):
+                        latents[j, i, 0] = lx
+                        latents[j, i, 1] = ly
+                latents = latents.view(-1, 2)  # flatten grid into a batch
 
-            # reconstruct images from the latent vectors
-            latents = latents.to(device)
-            image_recon = vae.decode(latents)
-            image_recon = image_recon.cpu()
+                # reconstruct images from the latent vectors
+                latents = latents.to(device)
+                image_recon = vae.decode(latents)
+                image_recon = image_recon.cpu()
 
-        save_image_grid(image_recon, parent_path / "latent_space_2d.png", nrow=20, title="2D latent space")
+            save_image_grid(image_recon, parent_path / "latent_space_2d.png", nrow=20, title="2D latent space")
 
 if __name__ == "__main__":
     main()

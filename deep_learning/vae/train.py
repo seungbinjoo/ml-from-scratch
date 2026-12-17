@@ -34,17 +34,18 @@ def main(cfg: DictConfig):
 
     print("Begin training loop...")
     for epoch in tqdm(range(num_epochs)):
-        train_loss_avgs.append(0)
+        for k in train_loss_avgs:
+            train_loss_avgs[k].append(0.0)
         num_batches = 0
 
         for img_batch, labels_batch in train_dataloader:
 
             # forward pass: encode and decode
             img_batch, labels_batch = img_batch.to(device), labels_batch.to(device)
-            result_dict = vae(img_batch, labels_batch)
+            outputs = vae(img_batch, labels_batch)
 
             # compute VAE loss
-            loss = vae.loss_function(result_dict)
+            loss = vae.loss_function(outputs)
 
             # backpropagation
             optimizer.zero_grad()
@@ -58,16 +59,18 @@ def main(cfg: DictConfig):
                 train_loss_avgs[k][-1] += loss[k].item()
             num_batches += 1
 
-        for k in train_loss_avgs.keys():
+        for k in train_loss_avgs:
             train_loss_avgs[k][-1] /= num_batches
 
-        print(f"Epoch {epoch} / {num_epochs}. loss: {loss['loss']/num_batches}. Average reconstruction loss: {loss['recon']/num_batches}. Average kl loss: {loss['kl']/num_batches}.")
+        print(f"Epoch {epoch} / {num_epochs}. " + ". ".join(f"{k}: {v[-1]:.4f}" for k, v in train_loss_avgs.items()))
 
     # save training curve
-    fig = plt.figure()
-    plt.plot(train_loss_avgs)
-    plt.xlabel("Epochs")
-    plt.ylabel("Training loss")
+    fig, axes = plt.subplots(1, 3, figsize=(15, 4))
+    for ax, (k, v) in zip(axes, train_loss_avgs.items()):
+        ax.plot(v)
+        ax.set_xlabel("Epochs")
+        ax.set_ylabel(k)
+    fig.tight_layout()
 
     save_dir = Path(cfg.logging_params.save_dir) / cfg.logging_params.name
     save_dir.mkdir(parents=True, exist_ok=True)

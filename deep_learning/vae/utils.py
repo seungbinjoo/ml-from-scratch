@@ -22,7 +22,7 @@ def save_image_grid(images, path, nrow=10, padding=5, title=None):
 
 
 @torch.no_grad()
-def reconstruct(images, model, device):
+def reconstruct(images, labels, model, device):
     """Run images through the VAE and return the reconstructions on the CPU."""
-    x_recon, _, _, _ = model(images.to(device))
-    return x_recon.cpu()
+    outputs = model(images.to(device), labels.to(device))
+    return outputs["recon"].cpu()

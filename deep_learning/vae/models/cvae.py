@@ -133,20 +133,15 @@ class ConditionalVAE(BaseVAE):
         result = self.decoder_output(result)
         return result
 
-    def _prepare_labels(self, labels):
+    def _prepare_labels(self, labels: Tensor) -> Tensor:
+        """Accepts class indices [N] or one-hot [N, num_classes]; returns float one-hot on the model's device."""
         if labels is None:
             raise ValueError("ConditionalVAE requires labels; pass labels=... to forward/encode/decode/sample.")
-
-        device = next(self.parameters()).device
-        labels = labels.to(device)
-
-        if len(labels.shape) == 1:
+        labels = labels.to(next(self.parameters()).device)
+        if labels.dim() == 1:
             labels = F.one_hot(labels.long(), self.num_classes)
-        elif len(labels.shape) == 2 and labels.shape[1] == self.num_classes:
-            pass
-        else:
-            raise ValueError(f"labels must have shape [N] or [N, {self.num_classes}]")
-
+        elif labels.dim() != 2 or labels.shape[1] != self.num_classes:
+            raise ValueError(f"labels must have shape [N] or [N, {self.num_classes}], got {tuple(labels.shape)}")
         return labels.float()
         
 
@@ -159,7 +154,7 @@ class ConditionalVAE(BaseVAE):
             A list ``[mu, logvar]``, each of shape [N, latent_dim]
         """
         labels = self._prepare_labels(labels)
-        result = self.prior_net(x)
+        result = self.prior_net(labels)
         mu = self.prior_mu(result)
         logvar = self.prior_logvar(result)
         return [mu, logvar]
@@ -249,10 +244,11 @@ class ConditionalVAE(BaseVAE):
         Returns:
             Sample reconstructed image probabilities of shape [num_samples, C, H, W]
         """
+        labels = self._prepare_labels(labels)
+        if labels.shape[0] != num_samples:
+            raise ValueError(f"num_samples={num_samples} but got {labels.shape[0]} labels")
         mu, logvar = self.prior(labels)
-        std = torch.exp(0.5 * logvar)
-        z = torch.normal(mu, std)
-        z = z.to(device)
+        z = self.reparameterize(mu, logvar)
         return self.decode(z, labels)
 
     def generate(self, imgs: Tensor, labels=None, **kwargs) -> Tensor:

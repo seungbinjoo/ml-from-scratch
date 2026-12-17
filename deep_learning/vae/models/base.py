@@ -1,4 +1,5 @@
 from abc import abstractmethod, ABC
+import torch
 from torch import nn
 from torch import Tensor
 from typing import Dict, List
@@ -34,3 +35,11 @@ class BaseVAE(nn.Module, ABC):
     def generate(self, imgs: Tensor, labels=None, **kwargs) -> Tensor:
         """Returns a reconstructed x tensor."""
         pass
+
+    def reparameterize(self, mu: Tensor, logvar: Tensor) -> Tensor:
+        std = torch.exp(0.5 * logvar)
+        return mu + std * torch.randn_like(std)
+
+    def generate(self, imgs: Tensor, labels=None, **kwargs) -> Tensor:
+        """Reconstruct images; labels are ignored by unconditional models."""
+        return self.forward(imgs, labels, **kwargs)["recon"]
